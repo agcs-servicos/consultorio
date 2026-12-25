@@ -41,6 +41,14 @@
       anular: async (p_id, p_motivo) => ok(await sb.rpc("anular_atendimento", { p_id, p_motivo })),
       agenda: async (de, ate) => ok(await sb.from("agenda").select("*").gte("inicio", de).lt("inicio", ate).order("inicio").limit(1000)),
       agendaPaciente: async (pid, de) => ok(await sb.from("agenda").select("*").eq("paciente_id", pid).gte("inicio", de).order("inicio").limit(50)),
+      periodo: async (de, ate) => {
+        const [atend, desp] = await Promise.all([
+          todas(() => sb.from("atendimentos").select("id, paciente_id, data, valor, pago, forma_pagamento, itens:atendimento_itens(servico_id, nome, preco), materiais:atendimento_materiais(material_id, quantidade, custo_unit)").eq("anulado", false).gte("data", de).lte("data", ate).order("data").order("id")),
+          todas(() => sb.from("despesas").select("*").gte("data", de).lte("data", ate).order("data", { ascending: false }).order("id")),
+        ]);
+        return { atend, desp };
+      },
+      apagarDespesa: async (id) => ok(await sb.from("despesas").delete().eq("id", id)),
       fichas: async () => ok(await sb.from("fichas").select("*").in("situacao", ["enviada", "recebida"]).order("criado_em", { ascending: false }).limit(500)),
       criarFicha: async (f) => ok(await sb.from("fichas").insert(f).select().single()),
       descartarFicha: async (id) => ok(await sb.from("fichas").update({ situacao: "descartada", dados: null }).eq("id", id)),
@@ -59,7 +67,7 @@
       backup: async () => {
         const chave = { atendimento_materiais: "atendimento_id" };
         const out = {};
-        for (const t of ["pacientes", "servicos", "materiais", "atendimentos", "atendimento_itens", "atendimento_materiais", "movimentos", "atendimento_versoes", "orcamentos", "configuracao", "agenda", "fichas"]) {
+        for (const t of ["pacientes", "servicos", "materiais", "atendimentos", "atendimento_itens", "atendimento_materiais", "movimentos", "atendimento_versoes", "orcamentos", "configuracao", "agenda", "fichas", "despesas"]) {
           out[t] = await todas(() => {
             const q = sb.from(t).select("*").order(chave[t] || "id");
             return t === "atendimento_materiais" ? q.order("material_id") : q;
@@ -72,6 +80,7 @@
 
   function demoApi() {
     const dia = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return isoLocal(d); };
+    const cp0 = (x) => structuredClone(x);
     const M = (id, nome, categoria, unidade, quantidade, minimo, custo, validade) =>
       ({ id, nome, categoria, unidade, quantidade, minimo, custo, validade, fornecedor: null, lote: null, ativo: true });
     const S = (id, nome, categoria, preco, duracao_min, materiais) => ({ id, nome, categoria, preco, duracao_min, materiais, observacoes: null, ativo: true });
@@ -104,6 +113,7 @@
           itens: [{ servico_id: "s2", nome: "Limpeza (profilaxia)", dente: null, preco: 180 }], materiais: [{ material_id: "m5", quantidade: 0.1 }] },
       ],
       movimentos: [],
+      despesas: [],
       fichas: [{ id: "f1", token: "demo1", paciente_id: "p1", nome: "Ana Exemplo", telefone: "71900000001", situacao: "recebida", recebida_em: new Date().toISOString(), expira_em: dia(7),
         dados: { nome: "Ana Exemplo", nascimento: "1988-04-12", cpf: null, telefone: "71900000001", email: "ana@exemplo.com", endereco: "Rua das Flores, 10", responsavel: null, alergias: "Não tem", condicoes: "Pressão alta, Diabetes", medicamentos: "Losartana, metformina", observacoes: null } }],
       orcamentos: [],
@@ -112,6 +122,18 @@
       config: { aluguel_valor: 200, aluguel_horas: 4, fixos: [{ nome: "Contador", valor: 150 }, { nome: "Internet e telefone", valor: 120 }, { nome: "CRO (rateado)", valor: 60 }], horas_mes: 60, hora_trabalho: 60, imposto: 6, margem: 25, validade_dias: 30,
         desc_pix: 5, desc_dinheiro: 5, desc_debito: 0, desc_credito: 0, taxa_debito: 1.5, taxa_credito: 3, parcelas: { 2: 4, 3: 5, 4: 6, 5: 7, 6: 8 } },
     };
+    // meses anteriores fictícios, sempre iguais, para o painel ter o que mostrar
+    [["p4", "Davi Exemplo"], ["p5", "Elisa Exemplo"], ["p6", "Fábio Exemplo"]].forEach(([id, nome]) => db.pacientes.push(P(id, nome, "1990-06-15", null)));
+    [9, 12, 11, 15, 17].forEach((qtd, m) => {
+      const h = new Date(), em = (n) => isoLocal(new Date(h.getFullYear(), h.getMonth() - 5 + m, n));
+      for (let i = 0; i < qtd; i++) {
+        const s = db.servicos[[0, 2, 1, 2, 0, 2, 1][(i + m) % 7]], devendo = i === 3 && m === 4;
+        db.atendimentos.push({ id: `h${m}-${i}`, paciente_id: "p" + (4 + (i % 3)), data: em(2 + Math.floor(i * 1.5)), descricao: "Registro fictício.", valor: s.preco, pago: devendo ? 0 : s.preco, retorno: null, anulado: false,
+          forma_pagamento: devendo ? null : ["Pix", "Cartão de crédito", "Pix", "Crédito em 3x", "Dinheiro"][i % 5], itens: [{ servico_id: s.id, nome: s.nome, dente: null, preco: s.preco }], materiais: cp0(s.materiais) });
+      }
+      db.despesas.push({ id: "d" + m, data: em(10), categoria: "Laboratório", descricao: "Prótese", valor: 120 + m * 30 });
+      if (m > 2) db.despesas.push({ id: "e" + m, data: em(5), categoria: "Marketing", descricao: "Anúncio", valor: 150 });
+    });
     const cp = (x) => structuredClone(x);
     const porData = (a, b) => b.data.localeCompare(a.data);
     const mover = (material_id, delta, motivo) => {
@@ -141,6 +163,8 @@
       },
       agenda: async (de, ate) => cp(db.agenda.filter((a) => Date.parse(a.inicio) >= Date.parse(de) && Date.parse(a.inicio) < Date.parse(ate)).sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio))),
       agendaPaciente: async (pid, de) => cp(db.agenda.filter((a) => a.paciente_id === pid && Date.parse(a.inicio) >= Date.parse(de)).sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio))),
+      periodo: async (de, ate) => cp({ atend: db.atendimentos.filter((a) => !a.anulado && a.data >= de && a.data <= ate), desp: db.despesas.filter((x) => x.data >= de && x.data <= ate).sort(porData) }),
+      apagarDespesa: async (id) => { db.despesas = db.despesas.filter((x) => x.id !== id); },
       fichas: async () => cp(db.fichas.filter((f) => f.situacao === "enviada" || f.situacao === "recebida")),
       criarFicha: async (f) => { const n = { id: "f" + Date.now(), token: "demo" + Date.now(), situacao: "enviada", expira_em: dia(7), ...f }; db.fichas.unshift(n); return cp(n); },
       descartarFicha: async (id) => { db.fichas.find((f) => f.id === id).situacao = "descartada"; },

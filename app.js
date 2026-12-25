@@ -108,13 +108,14 @@
   }
 
   // ---------- casca ----------
-  const MENU = [["inicio", "Início"], ["agenda", "Agenda"], ["pacientes", "Pacientes"], ["orcamentos", "Orçamentos"], ["servicos", "Serviços"], ["materiais", "Materiais"]];
+  const MENU = [["inicio", "Início"], ["agenda", "Agenda"], ["pacientes", "Pacientes"], ["orcamentos", "Orçamentos"], ["servicos", "Serviços"], ["materiais", "Materiais"], ["painel", "Painel"]];
   const ICONE = {
     inicio: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
     agenda: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5",
     pacientes: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 20c1-4 4-6 8-6s7 2 8 6z",
     orcamentos: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
     servicos: "M7 3c3 0 3 1.5 5 1.5S14 3 17 3s4 3 3.500 6.500C20 13 18.500 13 18 17s-1 4-2 4-1.500-6-4-6-3 6-4 6-1.500 0-2-4-2-4-2.500-7.500S4 3 7 3z",
+    painel: "M4 20V11M10 20V4M16 20v-7M22 20H2",
     materiais: "M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10",
   };
   function casca() {
@@ -141,7 +142,7 @@
     if (!$("#tela")) return;
     const minha = ++vez;
     const [, nome = "inicio", id] = location.hash.split("/");
-    const tela = { inicio, agenda, pacientes, paciente, fichas, orcamentos, orcamento, servicos, materiais }[nome] || inicio;
+    const tela = { inicio, agenda, pacientes, paciente, fichas, orcamentos, orcamento, servicos, materiais, painel }[nome] || inicio;
     document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === ({ paciente: "pacientes", fichas: "pacientes", orcamento: "orcamentos" }[nome] || nome || "inicio")));
     try {
       const html = await tela(id);
@@ -402,7 +403,8 @@
   function formAtend(a, base) {
     const pid = a ? a.paciente_id : base ? base.pid : location.hash.split("/")[2], p = achar("pacientes", pid), novoId = uuid();
     const v = a || { data: hoje(), itens: base ? base.itens : [{ dente: S.dente }], materiais: [], forma_pagamento: base?.forma };
-    const formas = ["Pix", "Dinheiro", "Cartão de débito", "Cartão de crédito", "Convênio", "Outro"];
+    const formas = ["Pix", "Dinheiro", "Cartão de débito", "Cartão de crédito", ...Object.keys(S.cfg.parcelas || {}).map((k) => `Crédito em ${k}x`), "Convênio", "Outro"];
+    if (v.forma_pagamento && !formas.includes(v.forma_pagamento)) formas.push(v.forma_pagamento);
     const f = abrir(`${a ? "Editar atendimento" : "Novo atendimento"} <small>${esc(p.nome)}</small>`, (p.alergias ? `<p class="alergia larga"><b>Alergia</b> ${esc(p.alergias)}</p>` : "") +
       cx("Data", "data", v.data, `type="date" max="${hoje()}" required`) + cx("Retorno em", "retorno", v.retorno, 'type="date"') +
       `<fieldset class="larga"><legend>Serviços feitos</legend><div id="servs">${v.itens.map(linhaServ).join("")}</div><button type="button" class="link" data-act="mais-serv">+ Adicionar serviço</button></fieldset>` +
@@ -608,6 +610,73 @@
     formAtend(null, { pid: x.paciente_id, agenda: id, itens: [s ? { servico_id: s.id, nome: s.nome, preco: s.preco } : {}] });
   }
 
+  // ---------- painel ----------
+  const nomeMes = (m, op = { month: "long", year: "numeric" }) => emData(m + "-01").toLocaleDateString("pt-BR", op);
+  const curtoMes = (m) => nomeMes(m, { month: "short" }).replace(".", "");
+  const somaMes = (m, n) => { const [a, x] = m.split("-").map(Number); return isoLocal(new Date(a, x - 1 + n, 1)).slice(0, 7); };
+  const inteiro = (n) => (n < 0 ? "−" : "") + "R$ " + Math.abs(Math.round(n)).toLocaleString("pt-BR");
+  const pct = (v, t) => (t > 0 ? Math.round((v / t) * 100) + "%" : "");
+  let despDoMes = [];
+  // colunas de faturamento e custos, mês a mês; o lucro vai escrito embaixo de cada mês
+  function grafico(ms, sel) {
+    const maior = Math.max(1, ...ms.map((x) => Math.max(x.r.faturado, x.r.custo))), p10 = 10 ** Math.floor(Math.log10(maior)), passo = [0.25, 0.5, 1, 2, 2.5].map((k) => k * p10).find((k) => maior / k <= 4), topo = Math.ceil(maior / passo) * passo;
+    const marcas = []; for (let v = 0; v <= topo + 1e-6; v += passo) marcas.push(v);
+    const rot = (v) => (v >= 1000 ? (v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " mil" : Math.round(v).toLocaleString("pt-BR"));
+    return `<div class="graf"><div class="area"><div class="eixo" aria-hidden="true">${marcas.map((v) => `<span style="bottom:${(v / topo) * 100}%">${rot(v)}</span>`).join("")}</div>
+      <div class="plano">${marcas.map((v) => `<i class="grade" style="bottom:${(v / topo) * 100}%"></i>`).join("")}${ms.map(({ m, r }) => `<a class="col" href="#/painel/${m}" ${m === sel ? 'aria-current="true"' : ""} aria-label="${nomeMes(m)}: faturamento ${inteiro(r.faturado)}, custos ${inteiro(r.custo)}, ${r.lucro < 0 ? "prejuízo" : "lucro"} ${inteiro(Math.abs(r.lucro))}">
+        <span class="b fat" style="height:${(r.faturado / topo) * 100}%"></span><span class="b cus" style="height:${(r.custo / topo) * 100}%"></span>
+        <span class="dica"><b>${nomeMes(m)}</b><span><i class="cor fat"></i>Faturamento <em>${inteiro(r.faturado)}</em></span><span><i class="cor cus"></i>Custos <em>${inteiro(r.custo)}</em></span><span>${r.lucro < 0 ? "Prejuízo" : "Lucro"} <em>${inteiro(Math.abs(r.lucro))}</em></span><span>Atendimentos <em>${r.n}</em></span></span></a>`).join("")}</div></div>
+      <div class="pes">${ms.map(({ m, r }) => `<span class="${m === sel ? "sel" : ""}"><b>${curtoMes(m)}</b><small class="${r.lucro < 0 ? "txt-ruim" : ""}">${r.n || r.custo ? inteiro(r.lucro).replace("R$ ", "<i>R$ </i>") : "–"}</small></span>`).join("")}</div>
+      <p class="legenda"><span><i class="cor fat"></i>Faturamento</span><span><i class="cor cus"></i>Custos</span><span>O valor embaixo do mês é o lucro</span></p></div>`;
+  }
+  const barras = (l, cor, total) => { const mx = Math.max(...l.map((x) => x.valor)); return `<ul class="barras">${l.map((x) => `<li><span class="nome">${esc(x.nome)}${x.obs ? ` <small>${esc(x.obs)}</small>` : ""}</span><span class="num">${inteiro(x.valor)} <small>${pct(x.valor, total)}</small></span><span class="trilho"><i class="${cor}" style="width:${Math.max(0.5, (x.valor / mx) * 100)}%"></i></span></li>`).join("")}</ul>`; };
+  function agrupar(l, max) {
+    const m = new Map(); l.forEach(([k, v]) => { const x = m.get(k) || { nome: k, valor: 0, n: 0 }; x.valor += v; x.n++; m.set(k, x); });
+    const o = [...m.values()].filter((x) => x.valor > 0).sort((a, b) => b.valor - a.valor);
+    if (o.length > max) { const r = o.splice(max - 1); o.push({ nome: `Outros (${r.length})`, valor: r.reduce((t, x) => t + x.valor, 0), n: r.reduce((t, x) => t + x.n, 0) }); }
+    return o;
+  }
+  async function painel(mm) {
+    const atual = hoje().slice(0, 7), sel = /^\d{4}-(0[1-9]|1[0-2])$/.test(mm || "") && mm <= atual ? mm : atual;
+    // seis meses terminando no escolhido, ou no atual quando ele estiver dentro dos últimos seis
+    const fim = sel >= somaMes(atual, -5) ? atual : sel, lista = Array.from({ length: 6 }, (_, i) => somaMes(fim, i - 5));
+    const { atend, desp } = await api.periodo(lista[0] + "-01", somaDias(somaMes(fim, 1) + "-01", -1));
+    const de = (l, m) => l.filter((x) => x.data.slice(0, 7) === m);
+    const ms = lista.map((m) => ({ m, r: Calculo.mes(de(atend, m), de(desp, m), S.cfg, S.servicos, S.materiais) }));
+    const i = lista.indexOf(sel), r = ms[i].r, ant = ms[i - 1], doMes = de(atend, sel); despDoMes = de(desp, sel);
+    const cartao = (t, v, ob, k, cl = "") => `<div class="kpi ${cl}"><span>${t}</span><strong>${v}</strong><small>${ob}</small>${ant ? `<small>${curtoMes(ant.m)}: ${k(ant.r)}</small>` : ""}</div>`;
+    const serv = agrupar(doMes.flatMap((a) => a.itens.map((x) => [x.nome, +x.preco])), 6).map((x) => ({ ...x, obs: `${x.n}x` })), formas = agrupar(doMes.map((a) => [a.forma_pagamento || "Não informado", +a.pago]), 6);
+    const dev = agrupar(atend.map((a) => [a.paciente_id, Math.max(0, a.valor - a.pago)]).filter((x) => x[1] > 0.004), 99);
+    const vaz = !r.n && !despDoMes.length;
+    return `<header class="topo"><div><h1>Painel</h1><p class="sub">${sel === atual ? "Mês em andamento: os custos fixos do mês inteiro já estão na conta." : "Mês fechado."}</p></div><button class="btn" data-act="despesa">Lançar despesa</button></header>
+      <div class="nav-dia"><a class="btn claro" href="#/painel/${somaMes(sel, -1)}" aria-label="Mês anterior">‹</a><span class="mes">${nomeMes(sel)}</span>${sel < atual ? `<a class="btn claro" href="#/painel/${somaMes(sel, 1)}" aria-label="Próximo mês">›</a>` : ""}</div>
+      ${r.falta.length ? `<p class="falta">O lucro pode estar alto demais: falta informar ${esc(r.falta.length > 1 ? r.falta.slice(0, -1).join(", ") + " e " + r.falta.at(-1) : r.falta[0])}. <button class="link curto" data-act="custos">Abrir custos e taxas</button></p>` : ""}
+      ${vaz ? vazio("Nenhum atendimento ou despesa neste mês. Registre os atendimentos e os números aparecem aqui sozinhos.") : `<div class="kpis">
+        ${cartao(r.lucro < 0 ? "Prejuízo" : "Lucro", inteiro(Math.abs(r.lucro)), r.lucro > 0 && r.faturado ? `${pct(r.lucro, r.faturado)} do faturamento` : r.lucro < 0 ? "os custos passaram do faturamento" : "&nbsp;", (x) => inteiro(x.lucro), r.lucro < 0 ? "ruim" : "forte")}
+        ${cartao("Faturamento", inteiro(r.faturado), r.faturado - r.recebido > 0.5 ? `falta receber ${inteiro(r.faturado - r.recebido)}` : "tudo recebido", (x) => inteiro(x.faturado))}
+        ${cartao("Custos", inteiro(r.custo), r.faturado ? `${pct(r.custo, r.faturado)} do faturamento` : "&nbsp;", (x) => inteiro(x.custo))}
+        ${cartao("Atendimentos", r.n, r.n ? `média de ${inteiro(r.faturado / r.n)} cada` : "&nbsp;", (x) => x.n)}</div>`}
+      <section class="cartao"><h2>Faturamento e custos nos últimos 6 meses</h2>${grafico(ms, sel)}<details><summary>Ver em tabela</summary><div class="rola"><table class="conta-t"><thead><tr><th>Mês</th><th>Atend.</th><th>Faturamento</th><th>Custos</th><th>Lucro</th></tr></thead><tbody>${ms.map(({ m, r: x }) => `<tr><td>${curtoMes(m)}</td><td>${x.n}</td><td>${inteiro(x.faturado)}</td><td>${inteiro(x.custo)}</td><td class="${x.lucro < 0 ? "txt-ruim" : ""}">${inteiro(x.lucro)}</td></tr>`).join("")}</tbody></table></div></details></section>
+      ${vaz ? "" : `<div class="colunas"><section class="cartao"><h2>Para onde foi o dinheiro</h2>${r.custos.length ? barras(r.custos.map((c) => ({ ...c, obs: c.modo === "calculado" ? "" : c.modo })), "cus", r.faturado) : '<p class="sub">Nenhum custo neste mês.</p>'}<p class="sub">Porcentagem do faturamento. "Estimado" vira "lançado" quando você registra a despesa real.</p></section>
+      <section class="cartao"><h2>O que mais faturou</h2>${serv.length ? barras(serv, "fat", serv.reduce((t, x) => t + x.valor, 0)) : '<p class="sub">Nenhum serviço com valor neste mês.</p>'}</section>
+      <section class="cartao"><h2>Como os pacientes pagaram</h2>${formas.length ? barras(formas, "fat", r.recebido) : '<p class="sub">Nada recebido neste mês.</p>'}</section>
+      <section class="cartao"><h2>Quem ainda deve</h2>${dev.length ? `<ul class="lista">${dev.slice(0, 6).map((x) => `<li><a href="#/paciente/${x.nome}"><b>${nomePac(x.nome)}</b><span class="valor">${reais(x.valor)}</span></a></li>`).join("")}</ul>${dev.length > 6 ? `<p class="sub">E mais ${dev.length - 6}.</p>` : ""}<p class="sub">Atendimentos dos 6 meses do gráfico.</p>` : '<p class="sub">Ninguém. Tudo recebido nos 6 meses do gráfico.</p>'}</section></div>
+      <section><h2>Despesas lançadas em ${nomeMes(sel, { month: "long" })}</h2>${despDoMes.length ? `<ul class="lista">${despDoMes.map((x) => `<li><button data-act="despesa" data-id="${x.id}"><span><b>${esc(x.categoria)}</b><small>${data(x.data)}${x.descricao ? " · " + esc(x.descricao) : ""}</small></span><span class="valor">${reais(x.valor)}</span></button></li>`).join("")}</ul>` : vazio("Nenhuma despesa lançada.")}</section>
+      <details class="cartao"><summary>Como esta conta é feita</summary><ul class="passos"><li><b>Faturamento:</b> valor dos atendimentos do mês, mesmo que ainda não pagos. Anulados não entram.</li><li><b>Material:</b> o que saiu em cada atendimento, pelo custo do dia.</li><li><b>Aluguel:</b> estimado pelo tempo dos serviços feitos. Se você lançar o aluguel pago, vale o lançado.</li><li><b>Imposto e taxa do cartão:</b> estimados pelas porcentagens de Custos e taxas, ou o valor lançado.</li><li><b>Custos fixos:</b> os cadastrados hoje em Custos e taxas, iguais em todos os meses com movimento.</li><li><b>Lucro:</b> o que sobra para você, já incluindo o pagamento do seu trabalho.</li></ul></details>`}`;
+  }
+  function formDespesa(id) {
+    const x = despDoMes.find((d) => d.id === id), v = x || { data: hoje() }, novoId = uuid();
+    const cats = ["Aluguel da sala", "Laboratório", "Taxa do cartão", "Imposto", "Equipamento", "Marketing", "Cursos", "Outros"];
+    const f = abrir(x ? "Editar despesa" : "Lançar despesa", `<label>Tipo<select name="categoria">${cats.map((c) => `<option ${c === v.categoria ? "selected" : ""}>${c}</option>`).join("")}</select></label>` + cx("Valor (R$)", "valor", paraCampo(v.valor), 'inputmode="decimal"') + cx("Data", "data", v.data, `type="date" max="${hoje()}"`) + cx("Descrição (opcional)", "descricao", v.descricao) +
+      '<p class="sub larga">Não lance aqui compra de material nem custos fixos: eles já entram na conta sozinhos.</p>', "Salvar", x ? `<button type="button" class="link esq" data-act="apagar-despesa" data-id="${x.id}">Apagar</button>` : "");
+    f.onsubmit = (ev) => enviar(ev, async (d) => {
+      const valor = valorDe(d, "valor", "Valor"); exigir(valor > 0, "Informe o valor.", "valor"); exigir(d.data && d.data <= hoje(), "Confira a data.", "data");
+      await api.salvar("despesas", { id: x ? id : novoId, data: d.data, categoria: d.categoria, descricao: nulo(d.descricao), valor }, !x);
+      fechar(true); aviso("Despesa salva.");
+      const alvo = "#/painel/" + d.data.slice(0, 7); if (location.hash.startsWith("#/painel") && location.hash !== alvo) location.hash = alvo; else await rota(true);
+    });
+  }
+
   // ---------- avisos no aparelho ----------
   const podeAvisar = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const ehIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -753,7 +822,7 @@
     const soma = pesos.reduce((a, b) => a + b, 0);
     let resto = total;
     const itens = l.map((i, k) => { const c = k === l.length - 1 ? resto : Math.round(total * pesos[k] / soma); resto -= c; return { servico_id: i.servico_id, nome: i.nome, dente: i.dente, preco: c / 100 }; });
-    formAtend(null, { pid: o.paciente_id, itens, forma: { pix: "Pix", dinheiro: "Dinheiro", debito: "Cartão de débito" }[o.forma] || (o.forma ? "Cartão de crédito" : null) });
+    formAtend(null, { pid: o.paciente_id, itens, forma: { pix: "Pix", dinheiro: "Dinheiro", debito: "Cartão de débito" }[o.forma] || (/^\d+x$/.test(o.forma) ? `Crédito em ${o.forma}` : o.forma ? "Cartão de crédito" : null) });
     $(".campos", modal).insertAdjacentHTML("afterbegin", '<p class="sub larga">Deixe só o que foi feito hoje. O restante fica para o próximo atendimento.</p>');
   }
 
@@ -792,6 +861,8 @@
     sair: () => sair(true), fechar: () => fechar(), tentar: async () => { await carregarTudo(); await rota(); },
     "novo-pac": () => formPaciente(), "ed-pac": (b) => formPaciente(b.dataset.id),
     "ed-serv": (b) => formServico(b.dataset.id), "ed-mat": (b) => formMaterial(b.dataset.id), mov: (b) => formMov(b.dataset.id),
+    despesa: (b) => formDespesa(b.dataset.id),
+    "apagar-despesa": async (b) => { if (!confirm("Apagar esta despesa?")) return; await api.apagarDespesa(b.dataset.id); fechar(true); aviso("Despesa apagada."); await rota(true); },
     "nova-ficha": (b) => formEnviarFicha(b.dataset.pid), "link-ficha": (b) => mostrarLink(S.fichas.find((f) => f.id === b.dataset.id)), conferir: (b) => conferirFicha(b.dataset.id),
     "copiar-link": async (b) => { await navigator.clipboard.writeText(b.dataset.link); aviso("Link copiado."); },
     "descartar-ficha": async (b) => { if (!confirm("Descartar esta ficha? O que o paciente preencheu será apagado.")) return; await api.descartarFicha(b.dataset.id); S.fichas = await api.fichas(); fechar(true); aviso("Ficha descartada."); await rota(true); },
@@ -830,7 +901,7 @@
       await recarregar("servicos"); aviso("Lista adicionada. Toque em cada serviço para pôr o preço."); await rota();
     },
     conta: () => {
-      const f = abrir("Mais", `<div class="larga menu"><a class="btn claro so-cel" href="#/servicos">Serviços</a><a class="btn claro so-cel" href="#/materiais">Materiais</a><button type="button" class="btn claro" data-act="avisos">Avisos no celular</button><button type="button" class="btn claro" data-act="custos">Custos e taxas</button><button type="button" class="btn claro" data-act="backup">Baixar cópia dos dados</button><p class="sub">Baixa um arquivo com tudo. Contém dados de saúde: guarde em lugar protegido.</p>${api.demo ? "" : '<button type="button" class="btn claro" data-act="mudar-senha">Trocar senha</button><button type="button" class="btn claro" data-act="sair">Sair</button>'}</div>`);
+      const f = abrir("Mais", `<div class="larga menu"><a class="btn so-cel" href="#/painel">Painel do consultório</a><a class="btn claro so-cel" href="#/servicos">Serviços</a><a class="btn claro so-cel" href="#/materiais">Materiais</a><button type="button" class="btn claro" data-act="avisos">Avisos no celular</button><button type="button" class="btn claro" data-act="custos">Custos e taxas</button><button type="button" class="btn claro" data-act="backup">Baixar cópia dos dados</button><p class="sub">Baixa um arquivo com tudo. Contém dados de saúde: guarde em lugar protegido.</p>${api.demo ? "" : '<button type="button" class="btn claro" data-act="mudar-senha">Trocar senha</button><button type="button" class="btn claro" data-act="sair">Sair</button>'}</div>`);
       $("footer", f).remove();
     },
     "mudar-senha": () => { fechar(true); telaNovaSenha(); },

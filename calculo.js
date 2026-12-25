@@ -64,5 +64,51 @@
   // O que sobra depois da taxa do cartão, do imposto e de todos os custos.
   const lucro = (f, custo, cfg) => r2(f.total * (1 - (f.taxa + (cfg.imposto || 0)) / 100) - custo);
 
-  raiz.Calculo = { custos, formas, lucro };
+  // Taxa da maquininha conforme a forma de pagamento gravada no atendimento.
+  function taxaDe(forma, cfg) {
+    const n = /^Crédito em (\d+)x$/.exec(forma || "");
+    if (n) return (cfg.parcelas || {})[n[1]];
+    if (forma === "Cartão de débito") return cfg.taxa_debito;
+    if (forma === "Cartão de crédito") return cfg.taxa_credito;
+    return 0;
+  }
+
+  // Resultado de um mês. O que foi lançado em despesas vale no lugar da estimativa da mesma categoria.
+  function mes(atend, despesas, cfg, servicos, materiais) {
+    const falta = new Set(), soma = (l, f) => l.reduce((t, x) => t + f(x), 0);
+    const faturado = r2(soma(atend, (a) => +a.valor)), recebido = r2(soma(atend, (a) => +a.pago));
+    const desp = {};
+    for (const d of despesas) desp[d.categoria] = r2((desp[d.categoria] || 0) + +d.valor);
+    let mat = 0, min = 0, cartao = 0;
+    for (const a of atend) {
+      for (const m of a.materiais) {
+        const mm = materiais.find((x) => x.id === m.material_id), c = m.custo_unit ?? mm?.custo;
+        if (!tem(c)) falta.add(`o custo de ${mm ? mm.nome : "um material"}`); else mat += c * m.quantidade;
+      }
+      for (const i of a.itens) {
+        const s = servicos.find((x) => x.id === i.servico_id);
+        if (s && !s.duracao_min) falta.add(`o tempo de ${s.nome}`);
+        min += s?.duracao_min || 0;
+      }
+      const t = taxaDe(a.forma_pagamento, cfg);
+      if (!tem(t)) { if (+a.pago) falta.add(`a taxa de ${a.forma_pagamento.toLowerCase()}`); } else cartao += +a.pago * t / 100;
+    }
+    const custos = [], ativo = atend.length || despesas.length;
+    const por = (nome, valor, modo) => { if (valor > 0) custos.push({ nome, valor: r2(valor), modo }); };
+    const estima = (nome, valor) => (desp[nome] ? por(nome, desp[nome], "lançado") : por(nome, valor, "estimado"));
+    por("Material", mat, "calculado");
+    if (!desp["Aluguel da sala"] && atend.length && !(tem(cfg.aluguel_valor) && cfg.aluguel_horas > 0)) falta.add("o aluguel da sala");
+    estima("Aluguel da sala", cfg.aluguel_horas > 0 ? (cfg.aluguel_valor || 0) / cfg.aluguel_horas * min / 60 : 0);
+    if (ativo) por("Custos fixos", soma(cfg.fixos || [], (f) => f.valor || 0), "calculado");
+    if (ativo && !(cfg.fixos || []).length) falta.add("os custos fixos do mês");
+    if (!desp.Imposto && atend.length && !tem(cfg.imposto)) falta.add("o imposto");
+    estima("Imposto", faturado * (cfg.imposto || 0) / 100);
+    estima("Taxa do cartão", cartao);
+    for (const [n, v] of Object.entries(desp)) if (!["Aluguel da sala", "Imposto", "Taxa do cartão"].includes(n)) por(n, v, "lançado");
+    custos.sort((a, b) => b.valor - a.valor);
+    const custo = r2(soma(custos, (c) => c.valor));
+    return { n: atend.length, faturado, recebido, custos, custo, lucro: r2(faturado - custo), falta: [...falta] };
+  }
+
+  raiz.Calculo = { custos, formas, lucro, mes, taxaDe };
 })(typeof window === "undefined" ? globalThis : window);
