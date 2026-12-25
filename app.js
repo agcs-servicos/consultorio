@@ -3,7 +3,7 @@
   const C = window.CONFIG, api = criarApi();
   const $ = (s, r = document) => r.querySelector(s);
   const app = $("#app"), modal = $("#modal");
-  const S = { pacientes: [], servicos: [], materiais: [], orcamentos: [], cfg: {}, busca: "", arquivados: false, dente: null, atend: [] };
+  const S = { pacientes: [], servicos: [], materiais: [], orcamentos: [], cfg: {}, agenda: new Map(), busca: "", arquivados: false, dente: null, atend: [] };
 
   // ---------- utilidades ----------
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -100,16 +100,18 @@
     if (!venceu()) return false;
     await sair(); aviso("Você saiu por inatividade."); return true;
   }
-  async function sair() {
+  async function sair(manual) {
+    if (manual) await desligarAvisos().catch(() => {}); // saiu de propósito: este aparelho para de avisar
     await api.sair(); fechar(true);
     Object.assign(S, { pacientes: [], servicos: [], materiais: [], orcamentos: [], cfg: {}, atend: [] });
     telaLogin();
   }
 
   // ---------- casca ----------
-  const MENU = [["inicio", "Início"], ["pacientes", "Pacientes"], ["orcamentos", "Orçamentos"], ["servicos", "Serviços"], ["materiais", "Materiais"]];
+  const MENU = [["inicio", "Início"], ["agenda", "Agenda"], ["pacientes", "Pacientes"], ["orcamentos", "Orçamentos"], ["servicos", "Serviços"], ["materiais", "Materiais"]];
   const ICONE = {
     inicio: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
+    agenda: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5",
     pacientes: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 20c1-4 4-6 8-6s7 2 8 6z",
     orcamentos: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
     servicos: "M7 3c3 0 3 1.5 5 1.5S14 3 17 3s4 3 3.500 6.500C20 13 18.500 13 18 17s-1 4-2 4-1.500-6-4-6-3 6-4 6-1.500 0-2-4-2-4-2.500-7.500S4 3 7 3z",
@@ -138,7 +140,7 @@
     if (!$("#tela")) return;
     const minha = ++vez;
     const [, nome = "inicio", id] = location.hash.split("/");
-    const tela = { inicio, pacientes, paciente, orcamentos, orcamento, servicos, materiais }[nome] || inicio;
+    const tela = { inicio, agenda, pacientes, paciente, orcamentos, orcamento, servicos, materiais }[nome] || inicio;
     document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === ({ paciente: "pacientes", orcamento: "orcamentos" }[nome] || nome || "inicio")));
     try {
       const html = await tela(id);
@@ -170,11 +172,12 @@
     return `<a class="btn claro mini chamar" target="_blank" rel="noopener" href="https://wa.me/${z}?text=${encodeURIComponent(oi + " Qual o melhor dia e horário para você?")}">Chamar</a>`;
   }
   async function inicio() {
-    const [rec, ret] = await Promise.all([api.recentes(), api.retornos(maisDias(-30), maisDias(30))]);
+    const [ag, rec, ret] = await Promise.all([api.agenda(instante(hoje(), "00:00"), instante(somaDias(hoje(), 1), "00:00")), api.recentes(), api.retornos(maisDias(-30), maisDias(30))]);
     const alertas = S.materiais.filter((m) => m.ativo && alertaMat(m).length);
     const ativos = S.pacientes.filter((p) => p.ativo).length;
     return `<header class="topo"><div><h1>Início</h1><p class="sub">${new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · ${ativos} ${ativos === 1 ? "paciente" : "pacientes"}</p></div>
-      <button class="btn" data-act="novo-pac">Novo paciente</button></header>
+      <div class="acoes"><button class="btn claro" data-act="novo-pac">Novo paciente</button><button class="btn" data-act="marcar">Marcar consulta</button></div></header>
+      <section><h2>Consultas de hoje</h2>${ag.filter((x) => x.situacao !== "cancelado").length ? listaAgenda(ag.filter((x) => x.situacao !== "cancelado")) : vazio("Nenhuma consulta marcada para hoje.")}</section>
       <div class="colunas"><section><h2>Retornos</h2>${ret.length ? `<ul class="lista">${ret.map((r) => `<li class="mat"><a href="#/paciente/${r.paciente_id}"><span><b>${nomePac(r.paciente_id)}</b><small>último atendimento em ${data(r.data)}</small></span><span class="${r.retorno < hoje() ? "txt-ruim" : ""}">${r.retorno === hoje() ? "Hoje" : data(r.retorno)}</span></a>${chamar(r.paciente_id)}</li>`).join("")}</ul>` : vazio("Nenhum retorno marcado para os próximos 30 dias.")}</section>
       <section><h2>Materiais para olhar</h2>${alertas.length ? `<ul class="lista">${alertas.map((m) => `<li><button data-act="mov" data-id="${m.id}"><span><b>${esc(m.nome)}</b><small>${num(m.quantidade)} ${esc(m.unidade)}</small></span><span>${selos(alertaMat(m))}</span></button></li>`).join("")}</ul>` : vazio("Estoque em ordem.")}</section></div>
       <section><h2>Últimos atendimentos</h2>${rec.length ? `<ul class="lista">${rec.map((a) => `<li><a href="#/paciente/${a.paciente_id}"><span><b>${nomePac(a.paciente_id)}</b><small>${esc(a.itens.map((i) => i.nome).join(", ") || "Sem serviço lançado")}</small></span><span>${data(a.data)}</span></a></li>`).join("")}</ul>` : vazio("Os atendimentos aparecem aqui depois do primeiro registro.")}</section>`;
@@ -239,7 +242,8 @@
     const p = achar("pacientes", id);
     if (!p) return `<h1>Paciente não encontrado</h1><a href="#/pacientes">Voltar para a lista</a>`;
     if (S.atend.pid !== id) S.dente = null;
-    const l = await api.atendimentos(id); l.pid = id; S.atend = l;
+    const [l, prox] = await Promise.all([api.atendimentos(id), api.agendaPaciente(id, new Date().toISOString())]); l.pid = id; S.atend = l;
+    const marcadas = prox.filter((x) => x.situacao !== "cancelado"); marcadas.forEach((x) => S.agenda.set(x.id, x));
     const abertos = l.filter((a) => !a.anulado).reduce((s, a) => s + Math.max(0, a.valor - a.pago), 0);
     const an = idade(p.nascimento), z = zap(p.telefone);
     const campo = (t, v) => (v ? `<div><dt>${t}</dt><dd>${v}</dd></div>` : "");
@@ -249,6 +253,7 @@
       <div class="acoes"><button class="btn claro" data-act="ed-pac" data-id="${id}">Editar cadastro</button><button class="btn claro" data-act="imprimir">Imprimir</button><button class="btn" data-act="novo-atend">Novo atendimento</button></div></header>
       ${p.alergias ? `<p class="alergia"><b>Alergia</b> ${esc(p.alergias)}</p>` : ""}
       <dl class="ficha">${campo("Doenças e condições", esc(p.condicoes))}${campo("Medicamentos em uso", esc(p.medicamentos))}${campo("Telefone", p.telefone ? (z ? `<a href="https://wa.me/${z}" target="_blank" rel="noopener">${esc(fmtTel(p.telefone))}</a>` : esc(p.telefone)) : "")}${campo("Nascimento", data(p.nascimento))}${campo("CPF", fmtCpf(p.cpf))}${campo("Responsável", esc(p.responsavel))}${campo("E-mail", esc(p.email))}${campo("Endereço", esc(p.endereco))}${campo("Observações", esc(p.observacoes))}</dl>
+      <section class="nao-imprime"><div class="linha-t"><h2>Próximas consultas</h2><button class="link" data-act="marcar" data-pid="${id}">+ Marcar consulta</button></div>${marcadas.length ? `<ul class="lista">${marcadas.map((x) => `<li><button data-act="ed-agenda" data-id="${x.id}"><span><b>${diaLongo(diaDe(x.inicio))}, ${horaDe(x.inicio)}</b><small>${esc(achar("servicos", x.servico_id)?.nome || "")}</small></span>${seloAg(x)}</button></li>`).join("")}</ul>` : '<p class="sub">Nenhuma consulta marcada.</p>'}</section>
       <section class="nao-imprime"><div class="linha-t"><h2>Orçamentos</h2><button class="link" data-act="novo-orc" data-pid="${id}">+ Novo orçamento</button></div>${listaOrc(S.orcamentos.filter((o) => o.paciente_id === id), true) || '<p class="sub">Nenhum orçamento para este paciente.</p>'}</section>
       <div class="ficha-corpo">${odontograma(p)}<section><h2 id="hist-t">${S.dente ? `Histórico do dente ${S.dente}` : "Histórico"}</h2><div id="hist">${historico()}</div></section></div>
       <p class="so-imprime assina">______________________________<br>${esc(C.nome)}${C.cro ? " · CRO " + esc(C.cro) : ""}</p>`;
@@ -420,10 +425,111 @@
       const valor = +itens.reduce((s, i) => s + i.preco, 0).toFixed(2), pago = valorDe(d, "pago", "Valor pago") ?? 0;
       if (pago > valor && !confirm(`O valor pago (${reais(pago)}) é maior que o total (${reais(valor)}). Salvar assim?`)) return;
       await api.salvarAtendimento({ id: a ? a.id : novoId, paciente_id: pid, data: d.data, retorno: d.retorno || null, descricao: nulo(d.descricao), valor, pago, forma_pagamento: nulo(d.forma_pagamento), itens, materiais: lerMats() });
-      await recarregar("materiais"); fechar(true);
+      await recarregar("materiais"); if (base?.agenda) await api.salvar("agenda", { id: base.agenda, situacao: "atendido" }, false);
+      fechar(true);
       const neg = S.materiais.filter((m) => +m.quantidade < 0).map((m) => m.nome);
       aviso(neg.length ? `Atendimento salvo. Confira o estoque de: ${neg.join(", ")}.` : "Atendimento salvo.");
       if (base) location.hash = "#/paciente/" + pid; else await rota(true);
+    });
+  }
+
+  // ---------- agenda ----------
+  // O consultório fica na Bahia: os horários valem lá, mesmo com o aparelho em outro fuso.
+  const FUSO = "America/Bahia", instante = (d, h) => new Date(`${d}T${h}:00-03:00`).toISOString();
+  const diaDe = (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: FUSO });
+  const horaDe = (iso) => new Date(iso).toLocaleTimeString("pt-BR", { timeZone: FUSO, hour: "2-digit", minute: "2-digit" });
+  const somaDias = (d, n) => { const [a, m, x] = d.split("-").map(Number); return isoLocal(new Date(a, m - 1, x + n)); };
+  const emData = (d) => { const [a, m, x] = d.split("-").map(Number); return new Date(a, m - 1, x); };
+  const diaLongo = (d) => emData(d).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  const SITAG = { marcado: ["medio", "A confirmar"], confirmado: ["bom", "Confirmado"], atendido: ["neutro", "Atendido"], faltou: ["ruim", "Faltou"], cancelado: ["ruim", "Cancelado"] };
+  const seloAg = (x) => `<span class="selo ${SITAG[x.situacao][0]}">${SITAG[x.situacao][1]}</span>`;
+  const ativa = (x) => x.situacao === "marcado" || x.situacao === "confirmado";
+  function linkConfirmar(x) {
+    const p = achar("pacientes", x.paciente_id), z = zap(p?.telefone);
+    if (!z || x.situacao !== "marcado") return "";
+    const nome = p.nome.split(" ")[0], d = diaDe(x.inicio), quando = `${d === hoje() ? "hoje" : diaLongo(d)}, às ${horaDe(x.inicio)}`;
+    const txt = p.responsavel ? `Olá! Aqui é do consultório da ${C.nome}. Podemos confirmar a consulta de ${nome} ${quando}?` : `Olá, ${nome}! Aqui é do consultório da ${C.nome}. Podemos confirmar sua consulta ${quando}?`;
+    return `<a class="btn claro mini chamar" target="_blank" rel="noopener" href="https://wa.me/${z}?text=${encodeURIComponent(txt)}">WhatsApp</a>`;
+  }
+  function listaAgenda(l) {
+    l.forEach((x) => S.agenda.set(x.id, x));
+    return `<ul class="lista horarios">${l.map((x) => `<li class="mat ${ativa(x) ? "" : "passou"}"><button data-act="ed-agenda" data-id="${x.id}"><span class="hora">${horaDe(x.inicio)}<small>${x.duracao_min} min</small></span><span class="quem"><b>${nomePac(x.paciente_id)}</b><small>${[achar("servicos", x.servico_id)?.nome, x.observacoes].filter(Boolean).map(esc).join(" · ")}</small></span>${seloAg(x)}</button>${ativa(x) ? `<span class="acoes">${linkConfirmar(x)}${diaDe(x.inicio) <= hoje() ? `<button class="btn claro mini" data-act="atender" data-id="${x.id}">Atender</button>` : ""}</span>` : ""}</li>`).join("")}</ul>`;
+  }
+  async function agenda(d) {
+    const sel = /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? d : hoje(), seg = somaDias(sel, -((emData(sel).getDay() + 6) % 7));
+    const l = await api.agenda(instante(seg, "00:00"), instante(somaDias(seg, 7), "00:00"));
+    const doDia = l.filter((x) => diaDe(x.inicio) === sel), n = doDia.filter((x) => x.situacao !== "cancelado").length;
+    return `<header class="topo"><div><h1>Agenda</h1><p class="sub">${diaLongo(sel)}${n ? ` · ${n} ${n === 1 ? "consulta" : "consultas"}` : ""}</p></div><button class="btn" data-act="marcar" data-dia="${sel}">Marcar consulta</button></header>
+      <div class="nav-dia"><a class="btn claro" href="#/agenda/${somaDias(sel, -7)}" aria-label="Semana anterior">‹</a><a class="btn claro" href="#/agenda/${hoje()}">Hoje</a><a class="btn claro" href="#/agenda/${somaDias(sel, 7)}" aria-label="Próxima semana">›</a><input type="date" id="ir-dia" value="${sel}" aria-label="Ir para o dia"></div>
+      <div class="semana">${Array.from({ length: 7 }, (_, i) => somaDias(seg, i)).map((x) => { const q = l.filter((y) => diaDe(y.inicio) === x && y.situacao !== "cancelado").length; return `<a href="#/agenda/${x}" ${x === sel ? 'aria-current="date"' : ""} class="${x === hoje() ? "hoje" : ""}" aria-label="${diaLongo(x)}, ${q} consultas"><small>${emData(x).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "")}</small><b>${+x.slice(8)}</b><i>${q || ""}</i></a>`; }).join("")}</div>
+      ${doDia.length ? listaAgenda(doDia) : vazio("Nenhuma consulta neste dia.")}
+      <p class="faixa"><button class="link" data-act="avisos">Avisos no celular</button><span class="sub">Receba uma notificação antes de cada consulta.</span></p>`;
+  }
+  function formAgenda(id, pid, dia) {
+    const x = S.agenda.get(id), novoId = uuid();
+    const v = x || { paciente_id: pid, situacao: "marcado" }, d0 = x ? diaDe(x.inicio) : dia && dia >= hoje() ? dia : hoje();
+    const f = abrir(x ? "Consulta" : "Marcar consulta", `<label class="larga">Paciente<select name="paciente_id"><option value="">Escolha o paciente</option>${opcoes("pacientes", v.paciente_id)}</select></label>` +
+      cx("Dia", "dia", d0, 'type="date"') + cx("Hora", "hora", x ? horaDe(x.inicio) : "", 'type="time" step="300"') +
+      `<label>Serviço<select name="servico_id"><option value="">Não definido</option>${opcoes("servicos", v.servico_id)}</select></label>` + cx("Duração (minutos)", "duracao", v.duracao_min ?? 60, 'inputmode="numeric"') +
+      (x ? `<label class="larga">Situação<select name="situacao">${Object.entries(SITAG).map(([k, [, t]]) => `<option value="${k}" ${k === v.situacao ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : "") + area("Observações", "observacoes", v.observacoes), "Salvar",
+      x ? `<a class="link esq" href="#/paciente/${x.paciente_id}">Ver ficha</a>` : "");
+    $('[name="servico_id"]', f).onchange = (e) => { const m = achar("servicos", e.target.value)?.duracao_min; if (m) $('[name="duracao"]', f).value = m; };
+    f.onsubmit = (ev) => enviar(ev, async (d) => {
+      exigir(d.paciente_id, S.pacientes.some((p) => p.ativo) ? "Escolha o paciente." : "Cadastre o paciente primeiro, em Pacientes.", "paciente_id");
+      exigir(d.dia, "Escolha o dia.", "dia"); exigir(/^\d{2}:\d{2}/.test(d.hora), "Escolha a hora.", "hora");
+      const dur = lerNum(d.duracao); exigir(Number.isInteger(dur) && dur >= 5 && dur <= 720, "A duração precisa ficar entre 5 e 720 minutos.", "duracao");
+      const ini = instante(d.dia, d.hora.slice(0, 5)), t0 = Date.parse(ini), t1 = t0 + dur * 6e4, sit = d.situacao || "marcado";
+      if (!x && t0 < Date.now() && !confirm("Este horário já passou. Salvar assim?")) return;
+      if (sit === "marcado" || sit === "confirmado") {
+        const perto = await api.agenda(new Date(t0 - 720 * 6e4).toISOString(), new Date(t1).toISOString());
+        const c = perto.find((y) => y.id !== x?.id && ativa(y) && Date.parse(y.inicio) < t1 && Date.parse(y.inicio) + y.duracao_min * 6e4 > t0);
+        if (c && !confirm(`Já tem ${achar("pacientes", c.paciente_id)?.nome} às ${horaDe(c.inicio)}, por ${c.duracao_min} min. Marcar mesmo assim?`)) return;
+      }
+      await api.salvar("agenda", { id: x ? id : novoId, paciente_id: d.paciente_id, servico_id: d.servico_id || null, inicio: ini, duracao_min: dur, situacao: sit, observacoes: nulo(d.observacoes) }, !x);
+      fechar(true); aviso(x ? "Consulta atualizada." : `Consulta marcada para ${data(d.dia)} às ${d.hora.slice(0, 5)}.`);
+      const alvo = "#/agenda/" + d.dia;
+      if (location.hash.startsWith("#/agenda") && location.hash !== alvo) location.hash = alvo; else await rota(true);
+    });
+  }
+  function atender(id) {
+    const x = S.agenda.get(id), s = achar("servicos", x.servico_id);
+    formAtend(null, { pid: x.paciente_id, agenda: id, itens: [s ? { servico_id: s.id, nome: s.nome, preco: s.preco } : {}] });
+  }
+
+  // ---------- avisos no aparelho ----------
+  const podeAvisar = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const ehIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const inscricao = async () => { if (!podeAvisar()) return null; const r = await navigator.serviceWorker.getRegistration(); return r ? r.pushManager.getSubscription() : null; };
+  async function desligarAvisos() {
+    if (api.demo) return;
+    const s = await inscricao();
+    if (s) { await api.avisos.remover(s.endpoint); await s.unsubscribe(); }
+  }
+  async function formAvisos() {
+    if (api.demo || !podeAvisar()) {
+      const txt = api.demo ? "<p>Na demonstração os avisos ficam desligados. No site de verdade, ela liga por aqui.</p>"
+        : ehIphone() ? "<p>No iPhone, o aviso só funciona pelo ícone na tela de início:</p><ol><li>Abra este site no Safari.</li><li>Toque em Compartilhar e em <b>Adicionar à Tela de Início</b>.</li><li>Abra pelo ícone novo, entre com seu e-mail e senha e volte aqui.</li></ol><p>Precisa do iOS 16.4 ou mais novo.</p>"
+        : "<p>Este navegador não recebe avisos. Use o Chrome, o Edge ou o Safari atualizado.</p>";
+      const f = abrir("Avisos no celular", `<div class="larga passos">${txt}</div>`); $("footer", f).remove(); return;
+    }
+    const s = await inscricao(), v = (s && Notification.permission === "granted" && await api.avisos.ler(s.endpoint)) || null;
+    const op = (l, sel) => l.map(([k, t]) => `<option value="${k}" ${String(k) === String(sel) ? "selected" : ""}>${t}</option>`).join("");
+    const f = abrir("Avisos neste aparelho", `<p class="sub larga">${v ? "Ligados. Mude o que quiser e salve." : "Escolha o que quer receber e toque em Ligar avisos. Faça isso em cada aparelho."} A notificação mostra só a hora e o primeiro nome.</p>
+      <label class="larga">Antes de cada consulta<select name="ante">${op([["", "Não avisar"], [10, "10 minutos antes"], [15, "15 minutos antes"], [30, "30 minutos antes"], [60, "1 hora antes"], [120, "2 horas antes"]], v ? v.antecedencia_min ?? "" : 30)}</select></label>
+      <label class="larga">Resumo do dia<select name="resumo">${op([["", "Não enviar"], ["06:00", "Às 6h"], ["07:00", "Às 7h"], ["08:00", "Às 8h"]], v ? (v.resumo_hora || "").slice(0, 5) : "07:00")}</select></label>`, v ? "Salvar" : "Ligar avisos",
+      v ? '<button type="button" class="link esq" data-act="desligar-avisos">Desligar</button>' : "");
+    f.onsubmit = (ev) => enviar(ev, async (d) => {
+      exigir(d.ante || d.resumo, "Escolha pelo menos um aviso.", "ante");
+      // o iPhone exige que o pedido de permissão venha direto do toque
+      if (await Notification.requestPermission() !== "granted") throw new Error("O aparelho não deixou enviar avisos. Libere nas configurações de notificação e tente de novo.");
+      const publica = await api.avisos.chave();
+      const reg = await navigator.serviceWorker.register("sw.js"); await navigator.serviceWorker.ready;
+      const chave = Uint8Array.from(atob(publica.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave }));
+      await api.avisos.salvar(sub.toJSON(), d.ante ? +d.ante : null, d.resumo || null);
+      fechar(true);
+      if (v) return aviso("Avisos salvos.");
+      await api.avisos.teste(sub.endpoint); aviso("Avisos ligados. Um aviso de teste chega em instantes.");
     });
   }
 
@@ -571,9 +677,11 @@
 
   // ---------- ações ----------
   const ACOES = {
-    sair, fechar: () => fechar(), tentar: async () => { await carregarTudo(); await rota(); },
+    sair: () => sair(true), fechar: () => fechar(), tentar: async () => { await carregarTudo(); await rota(); },
     "novo-pac": () => formPaciente(), "ed-pac": (b) => formPaciente(b.dataset.id),
     "ed-serv": (b) => formServico(b.dataset.id), "ed-mat": (b) => formMaterial(b.dataset.id), mov: (b) => formMov(b.dataset.id),
+    marcar: (b) => formAgenda(null, b.dataset.pid, b.dataset.dia), "ed-agenda": (b) => formAgenda(b.dataset.id), atender: (b) => atender(b.dataset.id),
+    avisos: () => formAvisos(), "desligar-avisos": async () => { await desligarAvisos(); fechar(true); aviso("Avisos desligados neste aparelho."); },
     "novo-atend": () => formAtend(), "ed-atend": (b) => formAtend(S.atend.find((a) => a.id === b.dataset.id)),
     "novo-orc": (b) => (S.servicos.some((s) => s.ativo) && S.pacientes.some((p) => p.ativo) ? formOrc(null, b.dataset.pid) : aviso("Cadastre pelo menos um paciente e um serviço antes.", true)),
     "ed-orc": (b) => formOrc(b.dataset.id), custos: () => formCustos(),
@@ -607,7 +715,7 @@
       await recarregar("servicos"); aviso("Lista adicionada. Toque em cada serviço para pôr o preço."); await rota();
     },
     conta: () => {
-      const f = abrir("Mais", `<div class="larga menu"><button type="button" class="btn claro" data-act="custos">Custos e taxas</button><button type="button" class="btn claro" data-act="backup">Baixar cópia dos dados</button><p class="sub">Baixa um arquivo com tudo. Contém dados de saúde: guarde em lugar protegido.</p>${api.demo ? "" : '<button type="button" class="btn claro" data-act="mudar-senha">Trocar senha</button><button type="button" class="btn claro" data-act="sair">Sair</button>'}</div>`);
+      const f = abrir("Mais", `<div class="larga menu"><a class="btn claro so-cel" href="#/servicos">Serviços</a><a class="btn claro so-cel" href="#/materiais">Materiais</a><button type="button" class="btn claro" data-act="avisos">Avisos no celular</button><button type="button" class="btn claro" data-act="custos">Custos e taxas</button><button type="button" class="btn claro" data-act="backup">Baixar cópia dos dados</button><p class="sub">Baixa um arquivo com tudo. Contém dados de saúde: guarde em lugar protegido.</p>${api.demo ? "" : '<button type="button" class="btn claro" data-act="mudar-senha">Trocar senha</button><button type="button" class="btn claro" data-act="sair">Sair</button>'}</div>`);
       $("footer", f).remove();
     },
     "mudar-senha": () => { fechar(true); telaNovaSenha(); },
@@ -640,6 +748,7 @@
   });
   document.addEventListener("change", (ev) => {
     const e = ev.target;
+    if (e.id === "ir-dia" && e.value) location.hash = "#/agenda/" + e.value;
     if (e.id === "arq") { S.arquivados = e.checked; const l = $("#lista"); l.innerHTML = LISTAS[l.dataset.t](); }
     if (e.dataset.c === "servico_id" && e.closest(".lorc")) {
       const l = e.closest(".linha"); delete l.dataset.nome;
@@ -664,6 +773,10 @@
     try { await carregarTudo(); if (!modal.open && document.activeElement?.id !== "busca") await rota(true); } catch {}
   });
 
+  if (podeAvisar() && !api.demo) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.abrir) location.hash = new URL(e.data.abrir).hash; });
+  }
   // ---------- partida ----------
   let recuperando = /type=recovery/.test(location.hash + location.search);
   api.aoMudarLogin((ev) => {

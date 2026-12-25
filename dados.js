@@ -39,12 +39,21 @@
         .eq("anulado", false).gte("retorno", de).lte("retorno", ate).order("retorno").limit(200)),
       salvarAtendimento: async (p) => ok(await sb.rpc("salvar_atendimento", { p })),
       anular: async (p_id, p_motivo) => ok(await sb.rpc("anular_atendimento", { p_id, p_motivo })),
+      agenda: async (de, ate) => ok(await sb.from("agenda").select("*").gte("inicio", de).lt("inicio", ate).order("inicio").limit(1000)),
+      agendaPaciente: async (pid, de) => ok(await sb.from("agenda").select("*").eq("paciente_id", pid).gte("inicio", de).order("inicio").limit(50)),
+      avisos: {
+        chave: async () => ok(await sb.functions.invoke("avisos", { body: { acao: "chave" } })).publica,
+        teste: async (endpoint) => ok(await sb.functions.invoke("avisos", { body: { acao: "teste", endpoint } })),
+        ler: async (endpoint) => ok(await sb.from("inscricoes").select("antecedencia_min, resumo_hora").eq("endpoint", endpoint).maybeSingle()),
+        salvar: async (s, p_antecedencia, p_resumo) => ok(await sb.rpc("salvar_inscricao", { p_endpoint: s.endpoint, p_p256dh: s.keys.p256dh, p_auth: s.keys.auth, p_antecedencia, p_resumo })),
+        remover: async (endpoint) => ok(await sb.from("inscricoes").delete().eq("endpoint", endpoint)),
+      },
       movimentar: async (material_id, delta, motivo) => ok(await sb.from("movimentos").insert({ material_id, delta, motivo })),
       movimentos: async (id) => ok(await sb.from("movimentos").select("*").eq("material_id", id).order("id", { ascending: false }).limit(50)),
       backup: async () => {
         const chave = { atendimento_materiais: "atendimento_id" };
         const out = {};
-        for (const t of ["pacientes", "servicos", "materiais", "atendimentos", "atendimento_itens", "atendimento_materiais", "movimentos", "atendimento_versoes", "orcamentos", "configuracao"]) {
+        for (const t of ["pacientes", "servicos", "materiais", "atendimentos", "atendimento_itens", "atendimento_materiais", "movimentos", "atendimento_versoes", "orcamentos", "configuracao", "agenda"]) {
           out[t] = await todas(() => {
             const q = sb.from(t).select("*").order(chave[t] || "id");
             return t === "atendimento_materiais" ? q.order("material_id") : q;
@@ -90,6 +99,8 @@
       ],
       movimentos: [],
       orcamentos: [],
+      agenda: [["p2", 0, "09:00", "s2", 45, "confirmado"], ["p1", 0, "10:00", "s3", 60, "marcado"], ["p3", 0, "14:30", "s1", 30, "marcado"], ["p1", 5, "10:00", "s3", 60, "marcado"], ["p2", 1, "08:30", "s1", 30, "marcado"]]
+        .map(([paciente_id, n, h, servico_id, duracao_min, situacao], i) => ({ id: "g" + i, paciente_id, servico_id, inicio: new Date(`${dia(n)}T${h}:00-03:00`).toISOString(), duracao_min, situacao, observacoes: null })),
       config: { aluguel_valor: 200, aluguel_horas: 4, fixos: [{ nome: "Contador", valor: 150 }, { nome: "Internet e telefone", valor: 120 }, { nome: "CRO (rateado)", valor: 60 }], horas_mes: 60, hora_trabalho: 60, imposto: 6, margem: 25, validade_dias: 30,
         desc_pix: 5, desc_dinheiro: 5, desc_debito: 0, desc_credito: 0, taxa_debito: 1.5, taxa_credito: 3, parcelas: { 2: 4, 3: 5, 4: 6, 5: 7, 6: 8 } },
     };
@@ -120,6 +131,8 @@
         a.materiais.forEach((m) => mover(m.material_id, m.quantidade, "Atendimento anulado"));
         Object.assign(a, { anulado: true, anulado_motivo: motivo });
       },
+      agenda: async (de, ate) => cp(db.agenda.filter((a) => Date.parse(a.inicio) >= Date.parse(de) && Date.parse(a.inicio) < Date.parse(ate)).sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio))),
+      agendaPaciente: async (pid, de) => cp(db.agenda.filter((a) => a.paciente_id === pid && Date.parse(a.inicio) >= Date.parse(de)).sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio))),
       movimentar: async (id, delta, motivo) => mover(id, delta, motivo),
       movimentos: async (id) => cp(db.movimentos.filter((m) => m.material_id === id)),
       backup: async () => cp(db),
