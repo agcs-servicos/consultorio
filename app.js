@@ -954,6 +954,18 @@
   const marcarUsoSeguro = () => { if (!api.demo && !venceu()) marcarUso(); };
   document.addEventListener("keydown", marcarUsoSeguro);
   setInterval(checarInatividade, 60e3);
+  // com o site aberto, procura fichas novas a cada 20 segundos
+  setInterval(async () => {
+    if (api.demo || document.hidden || !$(".casca") || venceu()) return;
+    try {
+      const novas = await api.fichas(), tinha = new Set(S.fichas.filter((f) => f.situacao === "recebida").map((f) => f.id));
+      const chegou = novas.filter((f) => f.situacao === "recebida" && !tinha.has(f.id));
+      if (!chegou.length || !$(".casca")) return;
+      S.fichas = novas;
+      aviso(chegou.length === 1 ? `${chegou[0].dados.nome.split(" ")[0]} enviou a ficha. Veja em Pacientes.` : `${chegou.length} fichas recebidas. Veja em Pacientes.`);
+      if (!modal.open && document.activeElement?.id !== "busca" && /^#\/(inicio|pacientes|fichas)?$/.test(location.hash || "#/")) await rota(true);
+    } catch {}
+  }, 20e3);
   document.addEventListener("visibilitychange", async () => {
     // ao voltar para o site, busca o que mudou em outro aparelho
     if (document.hidden || !$(".casca") || modal.open || api.demo) return;

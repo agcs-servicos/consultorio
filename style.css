@@ -41,7 +41,7 @@ textarea{resize:vertical;display:block}
 .lista li>a:first-child:hover,.lista li>button:first-child:hover{background:#f5f8fa}
 .lista :focus-visible{outline-offset:-3px}
 .lista b{overflow-wrap:anywhere}.lista small{display:block}.lista a>span:first-child,.lista button>span:first-child{min-width:0}
-.lista a>span:last-child:not(:first-child),.lista button>span:last-child{text-align:right;flex:none;max-width:50%}
+.lista a>span:last-child:not(:first-child),.lista button>span:last-child:not(:first-child){text-align:right;flex:none;max-width:50%}
 .lista li.mat>a:first-child{flex:1}.chamar{text-decoration:none;display:inline-flex;align-items:center}
 .mat{display:flex;align-items:center;padding-right:.8rem}
 .valor{font-variant-numeric:tabular-nums;font-weight:600}.valor em{font-weight:400;color:var(--suave)}
