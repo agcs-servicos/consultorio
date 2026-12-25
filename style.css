@@ -92,6 +92,12 @@ fieldset{border:1px solid var(--linha);border-radius:8px;padding:.6rem .8rem;mar
 .selo.neutro{background:#e6ecf0;color:var(--suave)}
 .nav-dia{display:flex;gap:.5rem;margin-bottom:.8rem}.nav-dia a,.menu a{text-decoration:none;text-align:center}.nav-dia input{width:auto!important;flex:0 1 190px;min-width:0}
 .semana{display:grid;grid-template-columns:repeat(7,1fr);gap:.4rem;margin-bottom:1.2rem}.semana a{display:grid;justify-items:center;padding:.45rem 0;border:1px solid var(--linha);border-radius:10px;background:var(--papel);color:var(--texto);text-decoration:none;line-height:1.3}.semana b{font-size:1.15rem}.semana i{font-style:normal;font-size:.85rem;font-weight:600;color:var(--azul);min-height:1.2em}.semana .hoje{border-color:var(--azul)}.semana [aria-current]{background:var(--azul);color:#fff;border-color:var(--azul)}.semana [aria-current] *{color:#fff}
+.chegou{display:flex;justify-content:space-between;background:var(--azul-claro);border:1px solid var(--azul);color:#174aa8;border-radius:10px;padding:.7rem 1rem;margin-bottom:1.2rem;text-decoration:none}
+.nota{display:block;color:var(--medio)!important;font-size:.88rem!important}
+.faixa .link{text-decoration:none}
+.publica{min-height:100dvh;background:var(--fundo)}.publica>header{background:var(--tinta);color:#fff;padding:1rem 1.2rem;text-align:center;font-size:1.1rem}.papel{max-width:640px;margin:0 auto;padding:1.5rem 1.2rem 4rem;display:grid;gap:.6rem}.papel .campos{padding:.8rem 0;overflow:visible}.papel h1{font-size:1.6rem}
+.opcoes{display:flex;gap:.6rem;margin-bottom:.4rem}.opcoes.coluna{display:grid;gap:0}.campos .opcoes label{display:flex;align-items:center;gap:.6rem;min-height:44px;font-weight:400;font-size:1rem;color:var(--texto);padding-right:1rem}.opcoes input,.termo input{width:22px!important;height:22px;min-height:0!important;flex:none;margin:0!important;padding:0!important}
+.campos .termo{display:flex;gap:.8rem;align-items:flex-start;font-weight:400}.termo span{margin:0!important;font-size:.95rem!important}[hidden]{display:none!important}
 .so-cel{display:none}.passos li{margin:.4rem 0}
 .saldo b{font-size:1.2rem;color:var(--tinta)}
 .menu{display:grid;gap:.6rem}

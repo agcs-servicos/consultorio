@@ -41,6 +41,12 @@
       anular: async (p_id, p_motivo) => ok(await sb.rpc("anular_atendimento", { p_id, p_motivo })),
       agenda: async (de, ate) => ok(await sb.from("agenda").select("*").gte("inicio", de).lt("inicio", ate).order("inicio").limit(1000)),
       agendaPaciente: async (pid, de) => ok(await sb.from("agenda").select("*").eq("paciente_id", pid).gte("inicio", de).order("inicio").limit(50)),
+      fichas: async () => ok(await sb.from("fichas").select("*").in("situacao", ["enviada", "recebida"]).order("criado_em", { ascending: false }).limit(500)),
+      criarFicha: async (f) => ok(await sb.from("fichas").insert(f).select().single()),
+      descartarFicha: async (id) => ok(await sb.from("fichas").update({ situacao: "descartada", dados: null }).eq("id", id)),
+      aprovarFicha: async (p_ficha, p_paciente, p) => ok(await sb.rpc("aprovar_ficha", { p_ficha, p_paciente, p })),
+      fichaAbrir: async (p_token) => ok(await sb.rpc("ficha_abrir", { p_token })),
+      fichaEnviar: async (p_token, p, p_consentimento) => ok(await sb.rpc("ficha_enviar", { p_token, p, p_consentimento })),
       avisos: {
         chave: async () => ok(await sb.functions.invoke("avisos", { body: { acao: "chave" } })).publica,
         teste: async (endpoint) => ok(await sb.functions.invoke("avisos", { body: { acao: "teste", endpoint } })),
@@ -53,7 +59,7 @@
       backup: async () => {
         const chave = { atendimento_materiais: "atendimento_id" };
         const out = {};
-        for (const t of ["pacientes", "servicos", "materiais", "atendimentos", "atendimento_itens", "atendimento_materiais", "movimentos", "atendimento_versoes", "orcamentos", "configuracao", "agenda"]) {
+        for (const t of ["pacientes", "servicos", "materiais", "atendimentos", "atendimento_itens", "atendimento_materiais", "movimentos", "atendimento_versoes", "orcamentos", "configuracao", "agenda", "fichas"]) {
           out[t] = await todas(() => {
             const q = sb.from(t).select("*").order(chave[t] || "id");
             return t === "atendimento_materiais" ? q.order("material_id") : q;
@@ -98,6 +104,8 @@
           itens: [{ servico_id: "s2", nome: "Limpeza (profilaxia)", dente: null, preco: 180 }], materiais: [{ material_id: "m5", quantidade: 0.1 }] },
       ],
       movimentos: [],
+      fichas: [{ id: "f1", token: "demo1", paciente_id: "p1", nome: "Ana Exemplo", telefone: "71900000001", situacao: "recebida", recebida_em: new Date().toISOString(), expira_em: dia(7),
+        dados: { nome: "Ana Exemplo", nascimento: "1988-04-12", cpf: null, telefone: "71900000001", email: "ana@exemplo.com", endereco: "Rua das Flores, 10", responsavel: null, alergias: "Não tem", condicoes: "Pressão alta, Diabetes", medicamentos: "Losartana, metformina", observacoes: null } }],
       orcamentos: [],
       agenda: [["p2", 0, "09:00", "s2", 45, "confirmado"], ["p1", 0, "10:00", "s3", 60, "marcado"], ["p3", 0, "14:30", "s1", 30, "marcado"], ["p1", 5, "10:00", "s3", 60, "marcado"], ["p2", 1, "08:30", "s1", 30, "marcado"]]
         .map(([paciente_id, n, h, servico_id, duracao_min, situacao], i) => ({ id: "g" + i, paciente_id, servico_id, inicio: new Date(`${dia(n)}T${h}:00-03:00`).toISOString(), duracao_min, situacao, observacoes: null })),
@@ -133,6 +141,12 @@
       },
       agenda: async (de, ate) => cp(db.agenda.filter((a) => Date.parse(a.inicio) >= Date.parse(de) && Date.parse(a.inicio) < Date.parse(ate)).sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio))),
       agendaPaciente: async (pid, de) => cp(db.agenda.filter((a) => a.paciente_id === pid && Date.parse(a.inicio) >= Date.parse(de)).sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio))),
+      fichas: async () => cp(db.fichas.filter((f) => f.situacao === "enviada" || f.situacao === "recebida")),
+      criarFicha: async (f) => { const n = { id: "f" + Date.now(), token: "demo" + Date.now(), situacao: "enviada", expira_em: dia(7), ...f }; db.fichas.unshift(n); return cp(n); },
+      descartarFicha: async (id) => { db.fichas.find((f) => f.id === id).situacao = "descartada"; },
+      aprovarFicha: async (fid, pid, p) => { const x = db.pacientes.find((y) => y.id === pid); x ? Object.assign(x, cp(p)) : db.pacientes.push({ id: pid, ativo: true, ...cp(p) }); db.fichas.find((f) => f.id === fid).situacao = "aprovada"; },
+      fichaAbrir: async (t) => { const f = db.fichas.find((x) => x.token === t && x.situacao === "enviada"); return f ? { ok: true, nome: f.nome.split(" ")[0] } : { ok: false }; },
+      fichaEnviar: async (t, p) => { const f = db.fichas.find((x) => x.token === t && x.situacao === "enviada"); if (!f) return false; Object.assign(f, { situacao: "recebida", dados: cp(p), recebida_em: new Date().toISOString() }); return true; },
       movimentar: async (id, delta, motivo) => mover(id, delta, motivo),
       movimentos: async (id) => cp(db.movimentos.filter((m) => m.material_id === id)),
       backup: async () => cp(db),

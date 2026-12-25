@@ -3,7 +3,7 @@
   const C = window.CONFIG, api = criarApi();
   const $ = (s, r = document) => r.querySelector(s);
   const app = $("#app"), modal = $("#modal");
-  const S = { pacientes: [], servicos: [], materiais: [], orcamentos: [], cfg: {}, agenda: new Map(), busca: "", arquivados: false, dente: null, atend: [] };
+  const S = { pacientes: [], servicos: [], materiais: [], orcamentos: [], fichas: [], cfg: {}, agenda: new Map(), busca: "", arquivados: false, dente: null, atend: [] };
 
   // ---------- utilidades ----------
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -103,7 +103,7 @@
   async function sair(manual) {
     if (manual) await desligarAvisos().catch(() => {}); // saiu de propósito: este aparelho para de avisar
     await api.sair(); fechar(true);
-    Object.assign(S, { pacientes: [], servicos: [], materiais: [], orcamentos: [], cfg: {}, atend: [] });
+    Object.assign(S, { pacientes: [], servicos: [], materiais: [], orcamentos: [], fichas: [], cfg: {}, atend: [] });
     telaLogin();
   }
 
@@ -125,7 +125,7 @@
   }
   const recarregar = async (...ts) => { await Promise.all(ts.map(async (t) => (S[t] = await api.listar(t)))); };
   const TUDO = ["pacientes", "servicos", "materiais", "orcamentos"];
-  const carregarTudo = async () => { const [c] = await Promise.all([api.lerConfig(), recarregar(...TUDO)]); S.cfg = c; };
+  const carregarTudo = async () => { const [c, f] = await Promise.all([api.lerConfig(), api.fichas(), recarregar(...TUDO)]); S.cfg = c; S.fichas = f; };
   async function iniciar() {
     if (!(await api.autorizado())) {
       app.innerHTML = `<main class="login"><div class="caixa"><h1>Acesso não liberado</h1><p>O login funcionou, mas este e-mail não está na equipe. Rode o último bloco do arquivo banco.sql com este e-mail.</p><button class="btn" data-act="sair">Voltar</button></div></main>`;
@@ -137,11 +137,12 @@
 
   let vez = 0;
   async function rota(manterRolagem) {
+    if (tokenFicha()) return telaFicha();
     if (!$("#tela")) return;
     const minha = ++vez;
     const [, nome = "inicio", id] = location.hash.split("/");
-    const tela = { inicio, agenda, pacientes, paciente, orcamentos, orcamento, servicos, materiais }[nome] || inicio;
-    document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === ({ paciente: "pacientes", orcamento: "orcamentos" }[nome] || nome || "inicio")));
+    const tela = { inicio, agenda, pacientes, paciente, fichas, orcamentos, orcamento, servicos, materiais }[nome] || inicio;
+    document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === ({ paciente: "pacientes", fichas: "pacientes", orcamento: "orcamentos" }[nome] || nome || "inicio")));
     try {
       const html = await tela(id);
       if (minha !== vez) return; // trocou de tela enquanto carregava
@@ -177,6 +178,7 @@
     const ativos = S.pacientes.filter((p) => p.ativo).length;
     return `<header class="topo"><div><h1>Início</h1><p class="sub">${new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · ${ativos} ${ativos === 1 ? "paciente" : "pacientes"}</p></div>
       <div class="acoes"><button class="btn claro" data-act="novo-pac">Novo paciente</button><button class="btn" data-act="marcar">Marcar consulta</button></div></header>
+      ${faixaFichas()}
       <section><h2>Consultas de hoje</h2>${ag.filter((x) => x.situacao !== "cancelado").length ? listaAgenda(ag.filter((x) => x.situacao !== "cancelado")) : vazio("Nenhuma consulta marcada para hoje.")}</section>
       <div class="colunas"><section><h2>Retornos</h2>${ret.length ? `<ul class="lista">${ret.map((r) => `<li class="mat"><a href="#/paciente/${r.paciente_id}"><span><b>${nomePac(r.paciente_id)}</b><small>último atendimento em ${data(r.data)}</small></span><span class="${r.retorno < hoje() ? "txt-ruim" : ""}">${r.retorno === hoje() ? "Hoje" : data(r.retorno)}</span></a>${chamar(r.paciente_id)}</li>`).join("")}</ul>` : vazio("Nenhum retorno marcado para os próximos 30 dias.")}</section>
       <section><h2>Materiais para olhar</h2>${alertas.length ? `<ul class="lista">${alertas.map((m) => `<li><button data-act="mov" data-id="${m.id}"><span><b>${esc(m.nome)}</b><small>${num(m.quantidade)} ${esc(m.unidade)}</small></span><span>${selos(alertaMat(m))}</span></button></li>`).join("")}</ul>` : vazio("Estoque em ordem.")}</section></div>
@@ -208,7 +210,9 @@
     },
   };
   const pagina = (t, titulo, botao, act, dica) => `<header class="topo"><h1>${titulo}</h1><button class="btn" data-act="${act}">${botao}</button></header>${barra(dica)}<div id="lista" data-t="${t}">${LISTAS[t]()}</div>`;
-  const pacientes = () => pagina("pacientes", "Pacientes", "Novo paciente", "novo-pac", "Buscar por nome, CPF ou telefone");
+  const faixaFichas = () => { const n = S.fichas.filter((f) => f.situacao === "recebida").length; return n ? `<a class="chegou" href="#/fichas"><b>${n === 1 ? "1 ficha recebida" : n + " fichas recebidas"}</b> <span>Conferir</span></a>` : ""; };
+  const pacientes = () => faixaFichas() + pagina("pacientes", "Pacientes", "Novo paciente", "novo-pac", "Buscar por nome, CPF ou telefone")
+    .replace('<div id="lista"', `<p class="faixa"><button class="link" data-act="nova-ficha">Enviar ficha para o paciente preencher</button><a class="link" href="#/fichas">Ver fichas enviadas</a></p><div id="lista"`);
   const servicos = () => pagina("servicos", "Serviços", "Novo serviço", "ed-serv", "Buscar serviço");
   const materiais = () => pagina("materiais", "Materiais", "Novo material", "ed-mat", "Buscar material, fornecedor ou lote");
 
@@ -250,7 +254,7 @@
     return `<a class="voltar nao-imprime" href="#/pacientes">‹ Pacientes</a>
       <p class="so-imprime cab">${[C.nome, C.cro && "CRO " + C.cro, C.cidade].filter(Boolean).map(esc).join(" · ")}<br>Prontuário impresso em ${data(hoje())}</p>
       <header class="topo"><div><h1>${esc(p.nome)}</h1><p class="sub">${[an != null ? `${an} ${an === 1 ? "ano" : "anos"}` : "", p.ativo ? "" : "Arquivado", abertos > 0.004 ? `<b class="txt-ruim">${reais(abertos)} em aberto</b>` : ""].filter(Boolean).join(" · ")}</p></div>
-      <div class="acoes"><button class="btn claro" data-act="ed-pac" data-id="${id}">Editar cadastro</button><button class="btn claro" data-act="imprimir">Imprimir</button><button class="btn" data-act="novo-atend">Novo atendimento</button></div></header>
+      <div class="acoes"><button class="btn claro" data-act="ed-pac" data-id="${id}">Editar cadastro</button><button class="btn claro" data-act="nova-ficha" data-pid="${id}">Pedir atualização</button><button class="btn claro" data-act="imprimir">Imprimir</button><button class="btn" data-act="novo-atend">Novo atendimento</button></div></header>
       ${p.alergias ? `<p class="alergia"><b>Alergia</b> ${esc(p.alergias)}</p>` : ""}
       <dl class="ficha">${campo("Doenças e condições", esc(p.condicoes))}${campo("Medicamentos em uso", esc(p.medicamentos))}${campo("Telefone", p.telefone ? (z ? `<a href="https://wa.me/${z}" target="_blank" rel="noopener">${esc(fmtTel(p.telefone))}</a>` : esc(p.telefone)) : "")}${campo("Nascimento", data(p.nascimento))}${campo("CPF", fmtCpf(p.cpf))}${campo("Responsável", esc(p.responsavel))}${campo("E-mail", esc(p.email))}${campo("Endereço", esc(p.endereco))}${campo("Observações", esc(p.observacoes))}</dl>
       <section class="nao-imprime"><div class="linha-t"><h2>Próximas consultas</h2><button class="link" data-act="marcar" data-pid="${id}">+ Marcar consulta</button></div>${marcadas.length ? `<ul class="lista">${marcadas.map((x) => `<li><button data-act="ed-agenda" data-id="${x.id}"><span><b>${diaLongo(diaDe(x.inicio))}, ${horaDe(x.inicio)}</b><small>${esc(achar("servicos", x.servico_id)?.nome || "")}</small></span>${seloAg(x)}</button></li>`).join("")}</ul>` : '<p class="sub">Nenhuma consulta marcada.</p>'}</section>
@@ -430,6 +434,114 @@
       const neg = S.materiais.filter((m) => +m.quantidade < 0).map((m) => m.nome);
       aviso(neg.length ? `Atendimento salvo. Confira o estoque de: ${neg.join(", ")}.` : "Atendimento salvo.");
       if (base) location.hash = "#/paciente/" + pid; else await rota(true);
+    });
+  }
+
+  // ---------- ficha preenchida pelo paciente ----------
+  const tokenFicha = () => (location.hash.match(/^#\/ficha\/([\w-]+)$/) || [])[1];
+  const linkFicha = (f) => location.href.split(/[?#]/)[0] + "#/ficha/" + f.token;
+  const venceuFicha = (f) => new Date(f.expira_em) < new Date();
+  function fichas() {
+    const rec = S.fichas.filter((f) => f.situacao === "recebida"), env = S.fichas.filter((f) => f.situacao === "enviada");
+    return `<a class="voltar" href="#/pacientes">‹ Pacientes</a><header class="topo"><h1>Fichas</h1><button class="btn" data-act="nova-ficha">Enviar ficha</button></header>
+      <section><h2>Recebidas</h2>${rec.length ? `<ul class="lista">${rec.map((f) => `<li class="mat"><button data-act="conferir" data-id="${f.id}"><span><b>${esc(f.dados.nome)}</b><small>recebida em ${new Date(f.recebida_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}${f.paciente_id ? " · atualização de cadastro" : ""}</small></span></button><button class="btn mini" data-act="conferir" data-id="${f.id}">Conferir</button></li>`).join("")}</ul>` : vazio("Nenhuma ficha esperando conferência.")}</section>
+      <section><h2>Esperando o paciente</h2>${env.length ? `<ul class="lista">${env.map((f) => `<li class="mat"><button data-act="link-ficha" data-id="${f.id}"><span><b>${esc(f.nome)}</b><small>${venceuFicha(f) ? "link vencido" : "vale até " + new Date(f.expira_em).toLocaleDateString("pt-BR")}</small></span>${venceuFicha(f) ? '<span class="selo ruim">Vencido</span>' : ""}</button>${venceuFicha(f) ? `<button class="btn claro mini" data-act="descartar-ficha" data-id="${f.id}">Descartar</button>` : `<button class="btn claro mini" data-act="link-ficha" data-id="${f.id}">Enviar de novo</button>`}</li>`).join("")}</ul>` : vazio("Nenhum link aberto.")}</section>`;
+  }
+  function formEnviarFicha(pid) {
+    const p = achar("pacientes", pid);
+    const f = abrir(p ? "Pedir atualização" : "Enviar ficha", '<p class="sub larga">Cria um link só deste paciente, que vale 7 dias e pode ser usado uma vez.</p>' +
+      cx("Nome", "nome", p?.nome, `autocomplete="off" ${p ? "readonly" : ""}`, "larga") + cx("WhatsApp de quem vai preencher", "telefone", fmtTel(p?.telefone), 'type="tel" autocomplete="off"', "larga"), "Criar link");
+    f.onsubmit = (ev) => enviar(ev, async (d) => {
+      exigir(d.nome.trim(), "Preencha o nome do paciente.", "nome"); exigir(zap(d.telefone), "Confira o telefone, com DDD.", "telefone");
+      const n = await api.criarFicha({ nome: d.nome.trim(), telefone: digitos(d.telefone), paciente_id: p ? p.id : null });
+      S.fichas = await api.fichas(); await rota(true); mostrarLink(n);
+    });
+  }
+  function mostrarLink(n) {
+    if (venceuFicha(n)) return aviso("Este link venceu. Crie outro para o paciente.", true);
+    const txt = `Olá! Aqui é do consultório da ${C.nome}. Para agilizar o atendimento de ${n.nome.split(" ")[0]}, preencha a ficha neste link: ${linkFicha(n)}\n\nEle é individual e vale até ${new Date(n.expira_em).toLocaleDateString("pt-BR")}.`;
+    const f = abrir("Link pronto", `<div class="larga menu"><p>Envie para ${esc(n.nome)}. Quando a ficha chegar, ela aparece em Fichas.</p><a class="btn" target="_blank" rel="noopener" href="https://wa.me/${zap(n.telefone)}?text=${encodeURIComponent(txt)}">Abrir no WhatsApp</a><button type="button" class="btn claro" data-act="copiar-link" data-link="${esc(linkFicha(n))}">Copiar link</button><button type="button" class="link" data-act="descartar-ficha" data-id="${n.id}">Cancelar este link</button></div>`);
+    $("footer", f).remove();
+  }
+  const SEM = "Não tem";
+  function conferirFicha(id) {
+    const n = S.fichas.find((f) => f.id === id), d = n.dados;
+    // é de um paciente que já existe? pelo pedido ou pelo CPF
+    const p = achar("pacientes", n.paciente_id) || (d.cpf && S.pacientes.find((x) => x.cpf === d.cpf));
+    const novoId = p ? p.id : uuid(), igual = !p && S.pacientes.find((x) => semAcento(x.nome) === semAcento(d.nome));
+    const saude = ["alergias", "condicoes", "medicamentos"];
+    // o cadastro atual nunca é apagado por resposta vazia ou "não tem": quem decide é a dentista
+    const v = {}, nota = {};
+    for (const c of ["nome", "nascimento", "cpf", "telefone", "email", "endereco", "responsavel", ...saude, "observacoes"]) {
+      const resp = d[c] || null, nao = saude.includes(c) && resp === SEM, atual = p?.[c] || null, novo = nao ? null : resp;
+      v[c] = novo ?? atual;
+      const muda = c === "telefone" || c === "cpf" ? digitos(novo) !== digitos(atual) : semAcento(novo) !== semAcento(atual);
+      if (p && atual && nao) nota[c] = "O paciente respondeu que não tem. Mantive o que já estava.";
+      else if (p && novo && muda) nota[c] = atual ? `Antes: ${c === "nascimento" ? data(atual) : c === "cpf" ? fmtCpf(atual) : atual}` : "Novo";
+      else if (nao) nota[c] = "Respondeu que não tem.";
+    }
+    const com = (html, c) => (nota[c] ? html.replace("</label>", `<span class="nota">${esc(nota[c])}</span></label>`) : html);
+    const f = abrir(p ? "Conferir atualização" : "Conferir ficha", `<p class="sub larga">${p ? `Vai atualizar o cadastro de <b>${esc(p.nome)}</b>.` : "Vai criar um cadastro novo."} Corrija o que precisar antes de aprovar.</p>` +
+      (igual ? `<p class="falta larga">Já existe um cadastro com este nome. Se for a mesma pessoa, descarte esta ficha e use "Pedir atualização" no cadastro dela.</p>` : "") +
+      "<h3>Saúde</h3>" + com(area("Alergias", "alergias", v.alergias), "alergias") + com(area("Doenças e condições", "condicoes", v.condicoes), "condicoes") + com(area("Medicamentos em uso", "medicamentos", v.medicamentos), "medicamentos") +
+      "<h3>Dados</h3>" + com(cx("Nome completo", "nome", v.nome, "", "larga"), "nome") + com(cx("Nascimento", "nascimento", v.nascimento, 'type="date"'), "nascimento") + com(cx("CPF", "cpf", fmtCpf(v.cpf), 'inputmode="numeric"'), "cpf") +
+      com(cx("Telefone / WhatsApp", "telefone", fmtTel(v.telefone), 'type="tel"'), "telefone") + com(cx("E-mail", "email", v.email, 'type="email"'), "email") + com(cx("Responsável", "responsavel", v.responsavel, "", "larga"), "responsavel") + com(cx("Endereço", "endereco", v.endereco, "", "larga"), "endereco") + com(area("Observações", "observacoes", v.observacoes), "observacoes"),
+      "Aprovar", `<button type="button" class="link esq" data-act="descartar-ficha" data-id="${id}">Descartar</button>`);
+    f.onsubmit = (ev) => enviar(ev, async (x) => {
+      exigir(x.nome.trim(), "Preencha o nome do paciente.", "nome");
+      const cpf = digitos(x.cpf) || null; exigir(!cpf || cpfValido(cpf), "Este CPF não é válido. Confira os números.", "cpf");
+      exigir(!x.nascimento || x.nascimento <= hoje(), "A data de nascimento está no futuro.", "nascimento");
+      const o = { cpf, nascimento: x.nascimento || null };
+      for (const c of ["nome", "telefone", "email", "responsavel", "endereco", "alergias", "condicoes", "medicamentos", "observacoes"]) o[c] = nulo(x[c]);
+      await api.aprovarFicha(id, novoId, o); S.fichas = await api.fichas(); await recarregar("pacientes");
+      fechar(true); aviso(p ? "Cadastro atualizado." : "Paciente cadastrado."); location.hash = "#/paciente/" + novoId;
+    });
+  }
+
+  // Tela que o paciente vê. Não carrega nem mostra nada do consultório além do primeiro nome dele.
+  const DOENCAS = ["Diabetes", "Pressão alta", "Problema no coração", "Asma ou bronquite", "Problema de coagulação ou sangramento", "Problema nos rins", "Problema no fígado", "Convulsões", "Gravidez"];
+  async function telaFicha() {
+    const token = tokenFicha(), miolo = (h) => (app.innerHTML = `<main class="publica"><header><strong>${esc(C.nome)}</strong></header><div class="papel">${h}</div></main>`);
+    miolo("<p>Abrindo a ficha…</p>");
+    let r;
+    try { r = await api.fichaAbrir(token); } catch (e) { return miolo(`<h1>Não abriu</h1><p>${esc(mensagem(e))}</p><button class="btn" onclick="location.reload()">Tentar de novo</button>`); }
+    if (!r.ok) return miolo("<h1>Este link não vale mais</h1><p>Ele já foi usado ou passou do prazo. Peça outro ao consultório.</p>");
+    const termo = `Autorizo o consultório da ${C.nome} a guardar e usar os dados desta ficha, inclusive os de saúde, para o atendimento odontológico, conforme a Lei Geral de Proteção de Dados (LGPD). Posso pedir ao consultório para ver, corrigir ou, quando a lei permitir, apagar estes dados. Se preencho por outra pessoa, declaro que sou responsável por ela.`;
+    const simNao = (nome, perg, dica) => `<fieldset class="larga"><legend>${perg}</legend><div class="opcoes"><label><input type="radio" name="tem_${nome}" value="nao"> Não</label><label><input type="radio" name="tem_${nome}" value="sim"> Sim</label></div><label class="quais" hidden>Quais?<textarea name="${nome}" rows="2" maxlength="900" placeholder="${dica}"></textarea></label></fieldset>`;
+    miolo(`<h1>Olá, ${esc(r.nome)}!</h1><p class="sub">Preencha com calma. Só o consultório recebe estas respostas.</p>
+      <form id="ficha" novalidate class="campos">${cx("Nome completo do paciente", "nome", "", 'autocomplete="name" maxlength="200"', "larga")}${cx("Data de nascimento", "nascimento", "", `type="date" autocomplete="bday" max="${hoje()}"`)}${cx("CPF (opcional)", "cpf", "", 'inputmode="numeric"')}
+      ${cx("Telefone com DDD", "telefone", "", 'type="tel" autocomplete="tel"')}${cx("E-mail (opcional)", "email", "", 'type="email" autocomplete="email" maxlength="200"')}${cx("Endereço (opcional)", "endereco", "", 'autocomplete="street-address" maxlength="300"', "larga")}
+      ${cx("Nome do responsável (se o paciente for menor de 18)", "responsavel", "", 'maxlength="200"', "larga")}<h3>Saúde</h3>
+      ${simNao("alergias", "Tem alergia a algum remédio, anestesia, látex ou outra coisa?", "Ex.: dipirona, penicilina")}
+      <fieldset class="larga"><legend>Tem ou já teve algum destes?</legend><div class="opcoes coluna">${DOENCAS.map((x) => `<label><input type="checkbox" name="doenca" value="${x}"> ${x}</label>`).join("")}<label><input type="checkbox" name="nenhuma" value="1"> Nenhum destes</label></div><label>Outra doença ou cirurgia (opcional)<input name="outra" maxlength="400"></label></fieldset>
+      ${simNao("medicamentos", "Usa algum remédio todos os dias?", "Nome dos remédios")}
+      ${area("Quer contar mais alguma coisa? (opcional)", "observacoes", "", 'maxlength="900"')}
+      <label class="termo larga"><input type="checkbox" name="aceito" value="1"><span>${esc(termo)}</span></label><button class="btn larga">Enviar ficha</button></form>`);
+    const f = $("#ficha"), erro = (m, c) => { const e = f.querySelector(`[name="${c}"]`); e?.focus(); e?.scrollIntoView({ block: "center" }); throw new Error(m); };
+    f.onchange = (e) => {
+      if (e.target.name.startsWith("tem_")) { const q = $(".quais", e.target.closest("fieldset")); q.hidden = e.target.value !== "sim"; }
+      if (e.target.name === "nenhuma" && e.target.checked) f.querySelectorAll('[name="doenca"]').forEach((x) => (x.checked = false));
+      if (e.target.name === "doenca" && e.target.checked) f.elements.nenhuma.checked = false;
+    };
+    f.onsubmit = (ev) => enviar(ev, async (d) => {
+      if (d.nome.trim().split(/\s+/).length < 2) erro("Escreva o nome completo.", "nome");
+      const an = d.nascimento ? idade(d.nascimento) : null;
+      if (an == null || an < 0 || an > 120) erro("Confira a data de nascimento.", "nascimento");
+      const cpf = digitos(d.cpf); if (cpf && !cpfValido(cpf)) erro("Este CPF não é válido. Confira os números.", "cpf");
+      if (!zap(d.telefone)) erro("Confira o telefone, com DDD.", "telefone");
+      if (an < 18 && !d.responsavel.trim()) erro("Escreva o nome do responsável.", "responsavel");
+      const o = { nome: d.nome.trim(), nascimento: d.nascimento, cpf: cpf || null, telefone: digitos(d.telefone), email: nulo(d.email), endereco: nulo(d.endereco), responsavel: nulo(d.responsavel), observacoes: nulo(d.observacoes) };
+      for (const [c, r2] of [["alergias", "alergia"], ["medicamentos", "remédio"]]) {
+        if (!d["tem_" + c]) erro(c === "alergias" ? "Responda se tem alergia." : "Responda se usa algum remédio.", "tem_" + c);
+        if (d["tem_" + c] === "sim" && !d[c].trim()) erro(`Escreva qual ${r2}.`, c);
+        o[c] = d["tem_" + c] === "sim" ? d[c].trim() : SEM;
+      }
+      const ds = [...f.querySelectorAll('[name="doenca"]:checked')].map((x) => x.value); if (d.outra.trim()) ds.push(d.outra.trim());
+      if (!ds.length && !d.nenhuma) erro('Marque as doenças ou "Nenhum destes".', "doenca");
+      o.condicoes = ds.length ? ds.join(", ") : SEM;
+      if (!d.aceito) erro("Para enviar, marque a autorização no fim da ficha.", "aceito");
+      if (!(await api.fichaEnviar(token, o, termo))) return miolo("<h1>Este link não vale mais</h1><p>Ele já foi usado ou passou do prazo. Peça outro ao consultório.</p>");
+      miolo("<h1>Ficha enviada</h1><p>Obrigado! O consultório já recebeu. Pode fechar esta página.</p>"); scrollTo(0, 0);
     });
   }
 
@@ -680,6 +792,9 @@
     sair: () => sair(true), fechar: () => fechar(), tentar: async () => { await carregarTudo(); await rota(); },
     "novo-pac": () => formPaciente(), "ed-pac": (b) => formPaciente(b.dataset.id),
     "ed-serv": (b) => formServico(b.dataset.id), "ed-mat": (b) => formMaterial(b.dataset.id), mov: (b) => formMov(b.dataset.id),
+    "nova-ficha": (b) => formEnviarFicha(b.dataset.pid), "link-ficha": (b) => mostrarLink(S.fichas.find((f) => f.id === b.dataset.id)), conferir: (b) => conferirFicha(b.dataset.id),
+    "copiar-link": async (b) => { await navigator.clipboard.writeText(b.dataset.link); aviso("Link copiado."); },
+    "descartar-ficha": async (b) => { if (!confirm("Descartar esta ficha? O que o paciente preencheu será apagado.")) return; await api.descartarFicha(b.dataset.id); S.fichas = await api.fichas(); fechar(true); aviso("Ficha descartada."); await rota(true); },
     marcar: (b) => formAgenda(null, b.dataset.pid, b.dataset.dia), "ed-agenda": (b) => formAgenda(b.dataset.id), atender: (b) => atender(b.dataset.id),
     avisos: () => formAvisos(), "desligar-avisos": async () => { await desligarAvisos(); fechar(true); aviso("Avisos desligados neste aparelho."); },
     "novo-atend": () => formAtend(), "ed-atend": (b) => formAtend(S.atend.find((a) => a.id === b.dataset.id)),
@@ -761,7 +876,9 @@
     }
   });
   addEventListener("hashchange", () => {
-    fechar(true); S.busca = ""; S.arquivados = false; rota();
+    fechar(true); S.busca = ""; S.arquivados = false;
+    if (!tokenFicha() && $(".publica")) return partir();
+    rota();
   });
   const marcarUsoSeguro = () => { if (!api.demo && !venceu()) marcarUso(); };
   document.addEventListener("keydown", marcarUsoSeguro);
@@ -773,7 +890,7 @@
     try { await carregarTudo(); if (!modal.open && document.activeElement?.id !== "busca") await rota(true); } catch {}
   });
 
-  if (podeAvisar() && !api.demo) {
+  if (podeAvisar() && !api.demo && !tokenFicha()) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
     navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.abrir) location.hash = new URL(e.data.abrir).hash; });
   }
@@ -783,7 +900,8 @@
     if (ev === "PASSWORD_RECOVERY") { recuperando = true; telaNovaSenha(); }
     if (ev === "SIGNED_OUT" && $(".casca")) { fechar(true); telaLogin(); }
   });
-  (async () => {
+  async function partir() {
+    if (tokenFicha()) return telaFicha();
     try {
       const logado = await api.logado();
       if (recuperando && logado) return telaNovaSenha();
@@ -793,5 +911,6 @@
     } catch (e) {
       app.innerHTML = `<main class="login"><div class="caixa"><h1>Não abriu</h1><p>${esc(mensagem(e))}</p><button class="btn" onclick="location.reload()">Tentar de novo</button></div></main>`;
     }
-  })();
+  }
+  partir();
 })();
